@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proyecto inmobiliario para Violeta — Remates judiciales</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<!--
+  Este mismo archivo sirve en el dashboard local (FastAPI) y en el mapa
+  público (GitHub Pages): solo usa rutas relativas ./data/... y ./remates/...
+  que existen en ambos. pipeline/publicar_mapa.py lo copia al repo público.
+-->
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, Arial, sans-serif; background: #17233b; }
+  #layout { display: flex; height: 100vh; height: 100dvh; position: relative; }
+  #sidebar {
+    width: 300px; padding: 54px 16px 16px; background: #17233b; color: #fff; overflow-y: auto;
+    box-sizing: border-box; flex-shrink: 0; transition: margin-left .2s ease;
+  }
+  #sidebar.oculto { margin-left: -300px; }
+  #sidebar-toggle {
+    position: absolute; top: 10px; left: 10px; z-index: 1000; width: 36px; height: 36px;
+    border-radius: 6px; border: none; background: #17233b; color: #fff; font-size: 18px;
+    cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.4);
+  }
+  #sidebar-toggle:hover { background: #22335a; }
+  #sidebar h1 { font-size: 17px; margin: 0 0 4px; }
+  #sidebar .subtitle { font-size: 12px; color: #9fb0cc; margin-bottom: 10px; }
+  #sidebar label { display: block; font-size: 12px; color: #cbd5ea; margin: 12px 0 4px; }
+  #sidebar select, #sidebar input[type=number] {
+    width: 100%; padding: 6px; border-radius: 4px; border: 1px solid #33456b;
+    background: #0e1730; color: #fff; box-sizing: border-box; font-size: 13px;
+  }
+  #sidebar .checkbox-row { display: flex; align-items: flex-start; gap: 6px; margin: 10px 0; }
+  #sidebar .checkbox-row input { width: auto; margin-top: 2px; }
+  #sidebar .checkbox-row label { margin: 0; font-size: 13px; }
+  #stats { margin-top: 18px; font-size: 12px; color: #9fb0cc; line-height: 1.7; }
+  #legend { margin-top: 16px; font-size: 12px; color: #cbd5ea; line-height: 1.8; }
+  #map { flex: 1; }
+  .section-title { font-size: 13px; margin: 18px 0 6px; color: #cbd5ea; border-top: 1px solid #26365a; padding-top: 14px; }
+  .lista { font-size: 12px; }
+  .top-item { padding: 7px 0; border-bottom: 1px solid #26365a; cursor: pointer; }
+  .top-item:hover .t-title { color: #ffcc00; }
+  .top-item .t-title { color: #fff; font-weight: 600; display: block; }
+  .top-item .t-meta { color: #9fb0cc; }
+  .vacio { color: #7c8bab; }
+  .popup-photo-wrap { position: relative; }
+  .popup-photo { width: 100%; max-height: 120px; object-fit: cover; border-radius: 4px; margin-bottom: 6px; display: block; }
+  .popup-title { font-weight: 600; margin-bottom: 4px; }
+  .popup-row { font-size: 12px; color: #333; margin: 2px 0; }
+  .popup-flag { color: #b91c1c; font-weight: 600; }
+  .popup-oferta { color: #8a6400; font-weight: 700; }
+  .popup-link { display: inline-block; margin-top: 6px; font-size: 12px; }
+  .fav-heart {
+    position: absolute; top: 6px; right: 6px; font-size: 22px; line-height: 1; cursor: pointer;
+    color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.7), 0 0 4px rgba(0,0,0,.5); user-select: none;
+  }
+  .fav-heart.activo { color: #e0473e; }
+  .fav-heart-inline { font-size: 15px; cursor: pointer; margin-left: 6px; color: #b0b0b0; user-select: none; vertical-align: middle; }
+  .fav-heart-inline.activo { color: #e0473e; }
+  #btn-favoritos {
+    display: flex; align-items: center; justify-content: space-between; width: 100%; margin: 4px 0 0;
+    padding: 8px 10px; background: #22335a; color: #fff; border: none; border-radius: 6px;
+    font-size: 13px; cursor: pointer;
+  }
+  #btn-favoritos:hover { background: #2b4070; }
+  #favoritos-panel { font-size: 12px; margin-top: 6px; }
+  #favoritos-panel.fav-oculto { display: none; }
+  .star-icon {
+    font-size: 20px; line-height: 1;
+    -webkit-text-stroke: 1.5px #000;
+    text-shadow: 0 0 2px #000, 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000;
+  }
+  .star-icon.oferta { animation: pulso 1.6s ease-in-out infinite; }
+  @keyframes pulso { 0%, 100% { filter: drop-shadow(0 0 2px #ffcc00); } 50% { filter: drop-shadow(0 0 8px #ffcc00); } }
+  @media (prefers-reduced-motion: reduce) { .star-icon.oferta { animation: none; } }
+  #actualizado { margin: 2px 0 12px; font-size: 11.5px; color: #9fb0cc; }
+  #actualizado b { color: #cbd5ea; }
+  #actualizado.desactualizado { color: #e0b04a; }
+  #pie { margin-top: 20px; font-size: 11px; color: #7c8bab; line-height: 1.5; }
+  #firma { margin-top: 10px; font-size: 11px; color: #5d6c8c; }
+  @media (max-width: 700px) {
+    #sidebar { position: absolute; top: 0; bottom: 0; left: 0; z-index: 900; width: min(300px, 88vw); }
+    #sidebar.oculto { margin-left: calc(-1 * min(300px, 88vw)); }
+  }
+</style>
+</head>
+<body>
+<div id="layout">
+  <div id="sidebar">
+    <h1>Proyecto inmobiliario para Violeta</h1>
+    <div class="subtitle">Remates judiciales vigentes · Ecuador</div>
+    <div id="actualizado">Consultando última actualización…</div>
+
+    <button id="btn-favoritos"><span>♥ Favoritos</span><span id="fav-count">0</span></button>
+    <div id="favoritos-panel" class="fav-oculto">Sin favoritos todavía.</div>
+
+    <label for="f-provincia">Provincia</label>
+    <select id="f-provincia"><option value="">Todas</option></select>
+
+    <label for="f-tipo">Tipo de bien</label>
+    <select id="f-tipo">
+      <option value="">Todos</option>
+      <option value="casa">Casa</option>
+      <option value="departamento">Departamento</option>
+      <option value="terreno">Terreno</option>
+    </select>
+
+    <label for="f-senalamiento">Señalamiento</label>
+    <select id="f-senalamiento">
+      <option value="">Todos</option>
+      <option value="Primer Señalamiento">Primer señalamiento</option>
+      <option value="Segundo Señalamiento">Segundo señalamiento</option>
+      <option value="Tercer Señalamiento">Tercer señalamiento</option>
+      <option value="Retasa de Bienes">Retasa de bienes</option>
+    </select>
+
+    <label for="f-precio">Base vigente máxima (USD)</label>
+    <input type="number" id="f-precio" placeholder="Sin límite" min="0" step="1000">
+
+    <div class="checkbox-row">
+      <input type="checkbox" id="f-destacados">
+      <label for="f-destacados">Solo ofertas destacadas</label>
+    </div>
+    <div class="checkbox-row">
+      <input type="checkbox" id="f-sin-flags">
+      <label for="f-sin-flags">Ocultar los que tienen alertas legales</label>
+    </div>
+
+    <div id="legend">
+      <div><span class="star-icon" style="color:#ffcc00;font-size:15px;">★</span> <b>Oferta destacada</b> (3er señalamiento, base ≤ tope)</div>
+      <div><span class="star-icon" style="color:#4a90d9;font-size:15px;">★</span> Remate vigente</div>
+      <div><span class="star-icon" style="color:#2ecc71;font-size:15px;">★</span> Nuevo (últimos 2 días)</div>
+    </div>
+
+    <div id="stats">Cargando…</div>
+
+    <h3 class="section-title">Mejores oportunidades</h3>
+    <div id="top-ofertas" class="lista">Cargando…</div>
+
+    <h3 class="section-title">Se rematan en los próximos 7 días</h3>
+    <div id="proximos" class="lista">Cargando…</div>
+
+    <div id="pie">
+      Datos tomados de remates.funcionjudicial.gob.ec. Herramienta de análisis,
+      no asesoría de inversión: antes de ofertar en un remate, un abogado debe
+      revisar el expediente judicial.
+    </div>
+    <div id="firma">Creado por Diego Aleman</div>
+  </div>
+  <button id="sidebar-toggle" title="Mostrar u ocultar el panel" aria-label="Mostrar u ocultar el panel">☰</button>
+  <div id="map"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('map', { zoomControl: false }).setView([-1.5, -78.5], 7);
+L.control.zoom({ position: 'topright' }).addTo(map);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '&copy; OpenStreetMap contributors',
+  maxZoom: 19,
+}).addTo(map);
+
+const markersLayer = L.layerGroup().addTo(map);
+let markersById = {};
+let todasLasFeatures = [];
+
+const COLOR_NORMAL = '#4a90d9';
+const COLOR_OFERTA = '#ffcc00';
+const COLOR_NUEVO = '#2ecc71';
+const DIAS_CONSIDERADO_NUEVO = 2;
+
+const FLAG_LABEL = {
+  ocupado_por_terceros: 'ocupado por terceros',
+  derechos_y_acciones: 'derechos y acciones (venta parcial)',
+  alicuota_parcial: 'alícuota parcial',
+  gravamen: 'gravamen',
+  litigio_adicional: 'litigio adicional',
+  cuerpo_cierto: 'cuerpo cierto',
+};
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function fmt(n) { return n == null ? 'N/D' : Math.round(n).toLocaleString('es-EC'); }
+function esNuevo(p) {
+  return p.first_seen && (Date.now() - new Date(p.first_seen).getTime()) < DIAS_CONSIDERADO_NUEVO * 86400000;
+}
+function textoDias(d) {
+  if (d == null) return '';
+  if (d === 0) return 'hoy';
+  if (d === 1) return 'mañana';
+  return `en ${d} días`;
+}
+function textoRebaja(p) {
+  return p.rebaja_pct ? ` (−${Math.round(p.rebaja_pct * 100)}%)` : '';
+}
+
+// --- Favoritos: guardados en el navegador de quien mira el mapa, así cada
+// persona tiene su propia lista sin cuenta ni servidor.
+const FAV_KEY = 'inmuebles_favoritos_v1';
+function cargarFavoritos() {
+  try { return JSON.parse(localStorage.getItem(FAV_KEY)) || []; } catch { return []; }
+}
+function guardarFavoritos(arr) {
+  try { localStorage.setItem(FAV_KEY, JSON.stringify(arr)); } catch {}
+}
+function esFavorito(id) { return cargarFavoritos().includes(id); }
+function toggleFavorito(id, ev) {
+  if (ev) ev.stopPropagation();
+  const favs = cargarFavoritos();
+  const idx = favs.indexOf(id);
+  const activo = idx === -1;
+  if (activo) favs.push(id); else favs.splice(idx, 1);
+  guardarFavoritos(favs);
+  for (const el of document.querySelectorAll(`.fav-heart[data-id="${id}"], .fav-heart-inline[data-id="${id}"]`)) {
+    el.classList.toggle('activo', activo);
+    el.textContent = activo ? '♥' : '♡';
+  }
+  renderFavoritos();
+}
+
+function itemHtml(p, meta) {
+  return `<div class="top-item" data-id="${p.id}">
+    <span class="t-title">${esc((p.title || p.property_type).slice(0, 42))}</span>
+    <span class="t-meta">${meta}</span>
+  </div>`;
+}
+function conectarItems(cont) {
+  for (const el of cont.querySelectorAll('.top-item')) {
+    el.addEventListener('click', () => irAMarcador(el.dataset.id));
+  }
+}
+
+function renderFavoritos() {
+  // Los favoritos de remates que ya vencieron desaparecen solos de la lista.
+  const ids = new Set(todasLasFeatures.map(f => f.properties.id));
+  const favs = cargarFavoritos();
+  const vigentes = todasLasFeatures.length ? favs.filter(id => ids.has(id)) : favs;
+  document.getElementById('fav-count').textContent = vigentes.length;
+  const panel = document.getElementById('favoritos-panel');
+  if (!vigentes.length) {
+    panel.innerHTML = '<span class="vacio">Sin favoritos todavía. Toca el ♡ de un remate para guardarlo aquí.</span>';
+    return;
+  }
+  const items = vigentes.map(id => todasLasFeatures.find(f => f.properties.id === id)).filter(Boolean);
+  panel.innerHTML = items.map(f => itemHtml(f.properties,
+    `$${fmt(f.properties.base_vigente_usd)} · ${esc(f.properties.canton || '')} · ${esc(f.properties.fecha_remate || '')}`)).join('');
+  conectarItems(panel);
+}
+
+function popupHtml(p) {
+  const lines = [];
+  const fav = esFavorito(p.id);
+  const corazon = cls => `<span class="${cls}${fav ? ' activo' : ''}" data-id="${p.id}" onclick="toggleFavorito(${p.id}, event)">${fav ? '♥' : '♡'}</span>`;
+  if (esNuevo(p)) lines.push(`<div class="popup-row" style="color:#1e8e4f;font-weight:700;">Nuevo (agregado hace menos de ${DIAS_CONSIDERADO_NUEVO} días)</div>`);
+  lines.push(`<div class="popup-title">${esc(p.title || p.property_type)}${p.photo ? '' : ' ' + corazon('fav-heart-inline')}</div>`);
+  if (p.photo) lines.push(`<div class="popup-photo-wrap"><img class="popup-photo" src="${esc(p.photo)}" alt="">${corazon('fav-heart')}</div>`);
+  lines.push(`<div class="popup-row">${esc(p.property_type)} · ${esc(p.canton || '')}, ${esc(p.provincia || '')}</div>`);
+  if (p.geocode_precision === 'canton') {
+    lines.push(`<div class="popup-row" style="color:#8a6100;">📍 Ubicación aproximada (solo a nivel cantón)</div>`);
+  }
+  if (p.es_destacado) lines.push(`<div class="popup-row popup-oferta">★ OFERTA DESTACADA</div>`);
+  lines.push(`<div class="popup-row">Base vigente: <b>$${fmt(p.base_vigente_usd)}</b>${textoRebaja(p)}</div>`);
+  lines.push(`<div class="popup-row">Avalúo pericial: $${fmt(p.avaluo_usd)}</div>`);
+  if (p.base_m2) lines.push(`<div class="popup-row">Base por m²: $${fmt(p.base_m2)}</div>`);
+  if (p.senalamiento) lines.push(`<div class="popup-row">${esc(p.senalamiento)}</div>`);
+  if (p.fecha_remate) lines.push(`<div class="popup-row">Fecha de remate: ${esc(p.fecha_remate)} (${textoDias(p.dias_restantes)})</div>`);
+  if (p.red_flags && p.red_flags.length) {
+    lines.push(`<div class="popup-row popup-flag">⚠️ ${p.red_flags.map(f => esc(FLAG_LABEL[f] || f)).join(', ')}</div>`);
+  }
+  lines.push(`<a class="popup-link" href="./remates/${p.id}.html">Ver ficha completa →</a>`);
+  return lines.join('');
+}
+
+function filtrar() {
+  const provincia = document.getElementById('f-provincia').value;
+  const tipo = document.getElementById('f-tipo').value;
+  const senalamiento = document.getElementById('f-senalamiento').value;
+  const precioMax = parseFloat(document.getElementById('f-precio').value);
+  const soloDestacados = document.getElementById('f-destacados').checked;
+  const sinFlags = document.getElementById('f-sin-flags').checked;
+  return todasLasFeatures.filter(f => {
+    const p = f.properties;
+    if (provincia && p.provincia !== provincia) return false;
+    if (tipo && p.property_type !== tipo) return false;
+    if (senalamiento && p.senalamiento !== senalamiento) return false;
+    if (!isNaN(precioMax) && !(p.base_vigente_usd <= precioMax)) return false;
+    if (soloDestacados && !p.es_destacado) return false;
+    if (sinFlags && p.red_flags && p.red_flags.length) return false;
+    return true;
+  });
+}
+
+function dibujar() {
+  const features = filtrar();
+  markersLayer.clearLayers();
+  markersById = {};
+  let nDestacados = 0, nNuevos = 0;
+
+  for (const feat of features) {
+    const [lon, lat] = feat.geometry.coordinates;
+    const p = feat.properties;
+    const nuevo = esNuevo(p);
+    if (p.es_destacado) nDestacados++;
+    if (nuevo) nNuevos++;
+    const size = p.es_destacado ? 30 : 22;
+    const color = nuevo ? COLOR_NUEVO : (p.es_destacado ? COLOR_OFERTA : COLOR_NORMAL);
+    const icon = L.divIcon({
+      html: `<span class="star-icon${p.es_destacado ? ' oferta' : ''}" style="color:${color};font-size:${size}px;">★</span>`,
+      className: '', iconSize: [size, size], iconAnchor: [size / 2, size / 2],
+    });
+    markersById[p.id] = L.marker([lat, lon], { icon, zIndexOffset: p.es_destacado ? 1000 : 0 })
+      .bindPopup(() => popupHtml(p)).addTo(markersLayer);
+  }
+
+  document.getElementById('stats').innerHTML =
+    `Remates vigentes en esta vista: <b style="color:#fff;">${features.length}</b><br>` +
+    `<b style="color:${COLOR_OFERTA};">★ Ofertas destacadas: ${nDestacados}</b><br>` +
+    `<b style="color:${COLOR_NUEVO};">Nuevos (últimos ${DIAS_CONSIDERADO_NUEVO} días): ${nNuevos}</b>`;
+
+  dibujarMejores(features);
+  dibujarProximos(features);
+}
+
+// Destacados primero, luego mayor rebaja sobre el avalúo, luego base más baja.
+function dibujarMejores(features) {
+  const cont = document.getElementById('top-ofertas');
+  const top = [...features].sort((a, b) => {
+    const pa = a.properties, pb = b.properties;
+    return (pb.es_destacado - pa.es_destacado)
+      || ((pb.rebaja_pct || 0) - (pa.rebaja_pct || 0))
+      || ((pa.base_vigente_usd ?? Infinity) - (pb.base_vigente_usd ?? Infinity));
+  }).slice(0, 8);
+  if (!top.length) { cont.innerHTML = '<span class="vacio">Ninguno en esta vista.</span>'; return; }
+  cont.innerHTML = top.map(f => {
+    const p = f.properties;
+    const star = p.es_destacado ? '<b style="color:#ffcc00;">★</b> ' : '';
+    return itemHtml(p, `${star}$${fmt(p.base_vigente_usd)}${textoRebaja(p)} · ${esc(p.canton || '')}`);
+  }).join('');
+  conectarItems(cont);
+}
+
+function dibujarProximos(features) {
+  const cont = document.getElementById('proximos');
+  const prox = features
+    .filter(f => f.properties.dias_restantes != null && f.properties.dias_restantes <= 7)
+    .sort((a, b) => a.properties.dias_restantes - b.properties.dias_restantes)
+    .slice(0, 8);
+  if (!prox.length) { cont.innerHTML = '<span class="vacio">Ninguno en esta vista.</span>'; return; }
+  cont.innerHTML = prox.map(f => {
+    const p = f.properties;
+    return itemHtml(p, `<b style="color:#cbd5ea;">${textoDias(p.dias_restantes)}</b> · $${fmt(p.base_vigente_usd)} · ${esc(p.canton || '')}`);
+  }).join('');
+  conectarItems(cont);
+}
+
+function irAMarcador(id) {
+  const marker = markersById[id];
+  if (!marker) return;
+  if (window.matchMedia('(max-width: 700px)').matches) sidebar.classList.add('oculto');
+  map.setView(marker.getLatLng(), 15);
+  marker.openPopup();
+}
+
+// Los remates geocodificados solo a nivel cantón caen todos en el mismo
+// punto (quedan apilados y solo se puede tocar el de encima). Se reparten en
+// anillos de ~100 m alrededor del punto original: la ubicación ya era
+// aproximada a esa escala, así que no se pierde precisión real.
+function repartirSolapados(features) {
+  const grupos = new Map();
+  for (const f of features) {
+    const [lon, lat] = f.geometry.coordinates;
+    const key = lon.toFixed(4) + ',' + lat.toFixed(4);
+    if (!grupos.has(key)) grupos.set(key, []);
+    grupos.get(key).push(f);
+  }
+  const POR_ANILLO = 10;
+  const PASO_RADIO_GRADOS = 0.0009;
+  for (const grupo of grupos.values()) {
+    if (grupo.length <= 1) continue;
+    const [lonBase, latBase] = grupo[0].geometry.coordinates;
+    const correccion = Math.cos(latBase * Math.PI / 180) || 1;
+    grupo.forEach((f, i) => {
+      const anillo = Math.floor(i / POR_ANILLO) + 1;
+      const inicioAnillo = (anillo - 1) * POR_ANILLO;
+      const nEnAnillo = Math.min(POR_ANILLO, grupo.length - inicioAnillo);
+      const angulo = (2 * Math.PI * (i - inicioAnillo)) / nEnAnillo;
+      const radio = PASO_RADIO_GRADOS * anillo;
+      f.geometry.coordinates = [lonBase + (radio * Math.cos(angulo)) / correccion, latBase + radio * Math.sin(angulo)];
+    });
+  }
+}
+
+function llenarProvincias() {
+  const sel = document.getElementById('f-provincia');
+  const conteo = {};
+  for (const f of todasLasFeatures) {
+    const prov = f.properties.provincia || 'Sin provincia';
+    conteo[prov] = (conteo[prov] || 0) + 1;
+  }
+  for (const [prov, n] of Object.entries(conteo).sort((a, b) => a[0].localeCompare(b[0]))) {
+    const opt = document.createElement('option');
+    opt.value = prov;
+    opt.textContent = `${prov} (${n})`;
+    sel.appendChild(opt);
+  }
+}
+
+async function cargarDatos() {
+  try {
+    const resp = await fetch('./data/properties.geojson', { cache: 'no-cache' });
+    const geojson = await resp.json();
+    todasLasFeatures = geojson.features;
+  } catch {
+    document.getElementById('stats').textContent = 'No se pudieron cargar los remates.';
+    return;
+  }
+  repartirSolapados(todasLasFeatures);
+  llenarProvincias();
+  dibujar();
+  renderFavoritos();
+}
+
+async function cargarUltimaActualizacion() {
+  const el = document.getElementById('actualizado');
+  try {
+    const data = await (await fetch('./data/actualizado.json', { cache: 'no-cache' })).json();
+    if (!data.ultima_actualizacion) { el.textContent = 'Sin registro de actualizaciones todavía.'; return; }
+    const fecha = new Date(data.ultima_actualizacion);
+    const horas = (Date.now() - fecha.getTime()) / 3600000;
+    el.innerHTML = 'Datos actualizados: <b>' + fecha.toLocaleString('es-EC', { dateStyle: 'medium', timeStyle: 'short' }) + '</b>';
+    if (horas > 26) {
+      el.classList.add('desactualizado');
+      el.innerHTML += ' ⚠ hace más de un día';
+    }
+  } catch {
+    el.textContent = 'No se pudo consultar la última actualización.';
+  }
+}
+
+async function cargarVersion() {
+  try {
+    const v = await (await fetch('./data/version.json', { cache: 'no-cache' })).json();
+    document.getElementById('firma').textContent = `${v.app} v${v.version} · ${v.firma}`;
+  } catch {}
+}
+
+for (const id of ['f-provincia', 'f-tipo', 'f-senalamiento', 'f-precio', 'f-destacados', 'f-sin-flags']) {
+  document.getElementById(id).addEventListener('change', dibujar);
+  document.getElementById(id).addEventListener('input', dibujar);
+}
+
+const sidebar = document.getElementById('sidebar');
+document.getElementById('sidebar-toggle').addEventListener('click', () => {
+  sidebar.classList.toggle('oculto');
+  setTimeout(() => map.invalidateSize(), 210);
+});
+if (window.matchMedia('(max-width: 700px)').matches) sidebar.classList.add('oculto');
+
+document.getElementById('btn-favoritos').addEventListener('click', () => {
+  document.getElementById('favoritos-panel').classList.toggle('fav-oculto');
+});
+
+cargarUltimaActualizacion();
+cargarVersion();
+cargarDatos();
+renderFavoritos();
+</script>
+</body>
+</html>
